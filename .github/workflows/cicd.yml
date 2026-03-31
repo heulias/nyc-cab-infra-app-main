@@ -1,0 +1,136 @@
+name: Deploy Terraform NYC CAB - Infra e App
+
+on:
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize ]
+  workflow_dispatch:
+    inputs:
+      destroy:
+        description: "Deseja destruir os recursos?"
+        required: true
+        default: "false"
+        type: choice
+        options: [ "false", "true" ]
+
+jobs:
+  terraform:
+    # roda para branches prod/* ou quando disparado manualmente
+    if: startsWith(github.head_ref || github.ref_name, 'prod/') || github.event_name == 'workflow_dispatch'
+    name: Terraform Deploy or Destroy
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_REGION: us-east-1
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+      TF_VAR_account_id: ${{ secrets.AWS_ACCOUNT_ID }}
+
+    defaults:
+      run:
+        working-directory: src/infra
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.5.7
+
+      - name: Configurar credenciais AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Mascarar padrões com o Account ID
+        run: |
+          echo "::add-mask::${AWS_ACCOUNT_ID}"
+          echo "::add-mask::artifactory-nyc-cab-infra-app-${AWS_ACCOUNT_ID}"
+          echo "::add-mask::arn:aws:s3:::artifactory-nyc-cab-infra-app-${AWS_ACCOUNT_ID}"
+          echo "::add-mask::s3://artifactory-nyc-cab-infra-app-${AWS_ACCOUNT_ID}"
+
+      # --- Backend bootstrap (S3 APENAS) ---
+      - name: Garantir backend S3 (bucket)
+        env:
+          BACKEND_BUCKET: artifactory-nyc-cab-infra-app-${{ env.AWS_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if aws s3api head-bucket --bucket "$BACKEND_BUCKET" 2>/dev/null; then
+            echo "Bucket $BACKEND_BUCKET já existe."
+          else
+            # us-east-1 não aceita LocationConstraint no create-bucket
+            if [ "${AWS_REGION}" = "us-east-1" ]; then
+              aws s3api create-bucket --bucket "$BACKEND_BUCKET"
+            else
+              aws s3api create-bucket --bucket "$BACKEND_BUCKET" \
+                --create-bucket-configuration LocationConstraint="${AWS_REGION}"
+            fi
+            aws s3api put-bucket-versioning --bucket "$BACKEND_BUCKET" --versioning-configuration Status=Enabled
+            aws s3api put-public-access-block --bucket "$BACKEND_BUCKET" --public-access-block-configuration \
+              BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+            aws s3api put-bucket-encryption --bucket "$BACKEND_BUCKET" --server-side-encryption-configuration \
+              '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+          fi
+
+      - name: Escrever backend.hcl
+        env:
+          BACKEND_BUCKET: artifactory-nyc-cab-infra-app-${{ env.AWS_ACCOUNT_ID }}
+        run: |
+          cat > backend.hcl <<EOF
+          bucket               = "${BACKEND_BUCKET}"
+          key                  = "tfstate/infra.tfstate"
+          region               = "${AWS_REGION}"
+          encrypt              = true
+          workspace_key_prefix = "env"
+          EOF
+
+      - name: Escrever terraform.tfvars dinâmico
+        env:
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ env.AWS_REGION }}
+        run: |
+          cat > terraform.tfvars <<EOF
+          buckets = [
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-transient",            enable_events = true  },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-sor",                  enable_events = true  },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-sot",                  enable_events = true  },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-spec",                 enable_events = true  },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-trash",                enable_events = true  },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-featurestore",         enable_events = false },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-metadatainference",    enable_events = false },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-artifactory",          enable_events = false },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-warehouse-sor",        enable_events = false },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-warehouse-sot",        enable_events = false },
+            { name = "nyc-cab-${AWS_ACCOUNT_ID}-athena-query-results", enable_events = false }
+          ]
+
+          stf_arn               = "arn:aws:states:${AWS_REGION}:${AWS_ACCOUNT_ID}:stateMachine:nyc-cab-batch-workflows"
+          transient_bucket_name = "nyc-cab-${AWS_ACCOUNT_ID}-transient"
+          lambda_function_name  = "nyc-cab-bootstrap"
+          region                = "${AWS_REGION}"
+          vpc_cidr              = "10.0.0.0/16"
+          private_cidr_a        = "10.0.1.0/24"
+          private_cidr_b        = "10.0.2.0/24"
+          EOF
+
+      - name: Inicializar Terraform (com backend S3)
+        run: terraform init -backend-config=backend.hcl -upgrade -input=false
+
+      - name: Validar configuração
+        run: terraform validate
+
+      - name: Executar Plano
+        run: terraform plan -input=false -no-color
+
+      - name: Aplicar ou Destruir Recursos
+        run: |
+          if [ "${{ github.event.inputs.destroy }}" = "true" ]; then
+            echo "⚠️ Destruindo infraestrutura..."
+            terraform destroy -auto-approve -input=false
+          else
+            echo "✅ Aplicando infraestrutura..."
+            terraform apply -auto-approve -input=false
+          fi

@@ -1,0 +1,139 @@
+{
+	"Statement": [
+		{
+			"Action": "*",
+			"Effect": "Allow",
+			"Resource": [
+				"arn:aws:s3:::transient-${var.account_id}/*",
+				"arn:aws:s3:::sor-${var.account_id}/*",
+				"arn:aws:s3:::sot-${var.account_id}/*",
+				"arn:aws:s3:::spec-${var.account_id}/*",
+				"arn:aws:s3:::trash-${var.account_id}/*",
+				"arn:aws:s3:::modelinference-${var.account_id}/*",
+				"arn:aws:s3:::artifactory-${var.account_id}/*",
+				"arn:aws:s3:::transient-nyc-cab-${var.account_id}/*",
+				"arn:aws:s3:::transient-nyc-cab-${var.account_id}",
+				"arn:aws:s3:::raw-nyc-cab-${var.account_id}/*",
+				"arn:aws:s3:::raw-nyc-cab-${var.account_id}",
+				"arn:aws:s3:::silver-nyc-cab-${var.account_id}/*",
+				"arn:aws:s3:::silver-nyc-cab-${var.account_id}",
+				"arn:aws:s3:::gold-nyc-cab-${var.account_id}/*",
+				"arn:aws:s3:::gold-nyc-cab-${var.account_id}",
+				"arn:aws:s3:::trash-nyc-cab-${var.account_id}/*",
+				"arn:aws:s3:::trash-nyc-cab-${var.account_id}",
+				"arn:aws:s3:::featurestore-nyc-cab-${var.account_id}/*",
+				"arn:aws:s3:::featurestore-nyc-cab-${var.account_id}",
+				"arn:aws:s3:::metadatainference-nyc-cab-${var.account_id}/*",
+				"arn:aws:s3:::metadatainference-nyc-cab-${var.account_id}",
+				"arn:aws:s3:::dedalus-terraform-state/*"
+			],
+			"Sid": "S3Access"
+		},
+		{
+			"Action": [
+				"glue:StartJobRun",
+				"glue:GetJobRun",
+				"glue:GetJobRuns",
+				"glue:GetJob",
+				"glue:GetTags",
+				"glue:DeleteJob",
+				"glue:CreateJob"
+			],
+			"Effect": "Allow",
+			"Resource": "*",
+			"Sid": "GlueAccess"
+		},
+		{
+			"Action": [
+				"ecs:RunTask",
+				"ecs:RegisterTaskDefinition",
+				"ecs:DescribeTasks",
+				"ecs:StopTask",
+				"ecs:DescribeClusters",
+				"ecs:CreateCluster"
+			],
+			"Effect": "Allow",
+			"Resource": "*",
+			"Sid": "ECSAccess"
+		},
+		{
+			"Action": [
+				"ecr:*"
+			],
+			"Effect": "Allow",
+			"Resource": "*",
+			"Sid": "ECRAccess"
+		},
+		{
+			"Action": [
+				"lambda:*"
+			],
+			"Effect": "Allow",
+			"Resource": "*",
+			"Sid": "LambdaAccess"
+		},
+		{
+			"Action": [
+				"states:*"
+			],
+			"Effect": "Allow",
+			"Resource": "*",
+			"Sid": "StepFunctionsAccess"
+		},
+		{
+			"Action": [
+				"iam:GetUser",
+				"iam:GetRole",
+				"iam:PassRole",
+				"iam:CreatePolicy",
+				"iam:GetPolicy",
+				"iam:GetPolicyVersion",
+				"iam:ListAttachedUserPolicies",
+				"iam:ListAccessKeys",
+				"iam:ListRolePolicies",
+				"iam:DeletePolicyVersion",
+				"iam:ListAttachedRolePolicies",
+				"iam:CreatePolicyVersion",
+				"iam:ListInstanceProfilesForRole",
+				"iam:ListRoles",
+				"iam:DeleteAccessKey",
+				"iam:ListPolicies",
+				"iam:DeleteRolePolicy",
+				"iam:DetachUserPolicy",
+				"iam:GetRolePolicy",
+				"iam:ListPolicyVersions",
+				"iam:DeleteRole",
+				"iam:CreateRole",
+				"iam:AttachRolePolicy",
+				"iam:PutRolePolicy",
+				"iam:DetachRolePolicy",
+				"iam:ListGroupsForUser",
+				"iam:TagUser",
+				"iam:CreateUser",
+				"iam:UpdateUser",
+				"iam:CreateAccessKey",
+				"iam:ListGroupsForUser",
+				"iam:DeletePolicy",
+				"iam:UpdateAccessKey"
+			],
+			"Effect": "Allow",
+			"Resource": "*",
+			"Sid": "TerraformPolicyManagement"
+		},
+		{
+			"Action": [
+				"logs:CreateLogGroup",
+				"logs:PutRetentionPolicy",
+				"logs:CreateLogStream",
+				"logs:PutLogEvents",
+				"logs:DescribeLogGroups",
+				"logs:DescribeLogStreams",
+				"logs:ListTagsForResource"
+			],
+			"Effect": "Allow",
+			"Resource": "*",
+			"Sid": "CloudWatchLogsAccess"
+		}
+	],
+	"Version": "2012-10-17"
+}

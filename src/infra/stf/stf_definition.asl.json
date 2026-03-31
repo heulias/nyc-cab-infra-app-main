@@ -1,0 +1,249 @@
+{
+  "Comment": "NYC Taxi - Batch (Glue + EMR multi-engine)",
+  "StartAt": "ChooseEngine",
+  "States": {
+
+    "ChooseEngine": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            { "Variable": "$.engine", "IsPresent": true },
+            { "Variable": "$.engine", "StringEquals": "emr" }
+          ],
+          "Next": "NormalizeInputEMR"
+        }
+      ],
+      "Default": "NormalizeInput"
+    },
+
+    "NormalizeInput": {
+      "Type": "Pass",
+      "Parameters": {
+        "bucket.$": "$.bucket",
+        "key.$": "$.key",
+        "dataset.$": "$.dataset",
+        "file_format.$": "$.file_format",
+        "processing_window_id.$": "$.processing_window_id",
+        "input_s3_path.$": "States.Format('s3://{}/{}', $.bucket, $.key)"
+      },
+      "ResultPath": "$.ctx",
+      "Next": "TransToSor"
+    },
+
+    "TransToSor": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "${glue_job_ingestion}",
+        "Arguments": {
+          "--input_s3_path.$": "$.ctx.input_s3_path",
+          "--dataset.$": "$.ctx.dataset",
+          "--processing_window_id.$": "$.ctx.processing_window_id",
+          "--file_format.$": "$.ctx.file_format"
+        }
+      },
+      "ResultPath": "$.trans_to_sor",
+      "Next": "DecideNext"
+    },
+
+    "DecideNext": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.ctx.dataset",
+          "StringEquals": "nyc_zones",
+          "Next": "Success"
+        }
+      ],
+      "Default": "SorToSot"
+    },
+
+    "SorToSot": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "${glue_job_harmonization}",
+        "Arguments": {
+          "--dataset.$": "$.ctx.dataset",
+          "--processing_window_id.$": "$.ctx.processing_window_id"
+        }
+      },
+      "ResultPath": "$.sor_to_sot",
+      "Next": "DecideSpec"
+    },
+
+    "DecideSpec": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Or": [
+            { "Variable": "$.ctx.dataset", "StringEquals": "yellow" },
+            { "Variable": "$.ctx.dataset", "StringEquals": "green" }
+          ],
+          "Next": "SotToSpec"
+        }
+      ],
+      "Default": "Success"
+    },
+
+    "SotToSpec": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "${glue_job_build_spec}",
+        "Arguments": {
+          "--processing_window_id.$": "$.ctx.processing_window_id"
+        }
+      },
+      "ResultPath": "$.sot_to_spec",
+      "Next": "Success"
+    },
+
+    "NormalizeInputEMR": {
+      "Type": "Pass",
+      "Parameters": {
+        "bucket.$": "$.bucket",
+        "key.$": "$.key",
+        "dataset.$": "$.dataset",
+        "file_format.$": "$.file_format",
+        "processing_window_id.$": "$.processing_window_id",
+        "input_s3_path.$": "States.Format('s3://{}/{}', $.bucket, $.key)"
+      },
+      "ResultPath": "$.ctx",
+      "Next": "CreateEMRCluster"
+    },
+
+    "CreateEMRCluster": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::elasticmapreduce:createCluster.sync",
+      "Parameters": {
+        "Name": "nyc-cab-emr",
+        "ReleaseLabel": "emr-7.2.0",
+        "Applications": [
+          { "Name": "Spark" }
+        ],
+        "LogUri": "s3://nyc-cab-${account_id}-logs/emr/",
+        "Configurations": [
+          {
+            "Classification": "spark-defaults",
+            "Properties": {
+              "spark.eventLog.enabled": "true",
+              "spark.eventLog.dir": "s3://nyc-cab-${account_id}-logs/spark/"
+            }
+          }
+        ],
+        "Instances": {
+          "InstanceGroups": [
+            {
+              "InstanceRole": "MASTER",
+              "InstanceType": "m5.xlarge",
+              "InstanceCount": 1
+            }
+          ],
+          "KeepJobFlowAliveWhenNoSteps": true
+        },
+        "AutoTerminationPolicy": {
+          "IdleTimeout": 300
+        },
+        "JobFlowRole": "EMR_EC2_DefaultRole",
+        "ServiceRole": "EMR_DefaultRole"
+      },
+      "ResultPath": "$.cluster",
+      "Next": "EMRStepIngestion"
+    },
+
+    "EMRStepIngestion": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::elasticmapreduce:addStep.sync",
+      "ResultPath": "$.emr_ingestion",
+      "Parameters": {
+        "ClusterId.$": "$.cluster.ClusterId",
+        "Step": {
+          "Name": "Ingestion",
+          "ActionOnFailure": "TERMINATE_CLUSTER",
+          "HadoopJarStep": {
+            "Jar": "command-runner.jar",
+            "Args.$": "States.Array('spark-submit','--packages','org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.4.2','--py-files','s3://nyc-cab-${account_id}-artifactory/libs/nyccab_libs.zip','s3://nyc-cab-${account_id}-artifactory/scripts/ingestion.py','--input_s3_path',$.ctx.input_s3_path,'--dataset',$.ctx.dataset,'--processing_window_id',$.ctx.processing_window_id,'--file_format',$.ctx.file_format)"
+          }
+        }
+      },
+      "Next": "EMRDecideNext"
+    },
+
+    "EMRDecideNext": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.ctx.dataset",
+          "StringEquals": "nyc_zones",
+          "Next": "TerminateCluster"
+        }
+      ],
+      "Default": "EMRStepHarmonization"
+    },
+
+    "EMRStepHarmonization": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::elasticmapreduce:addStep.sync",
+      "ResultPath": "$.emr_harmonization",
+      "Parameters": {
+        "ClusterId.$": "$.cluster.ClusterId",
+        "Step": {
+          "Name": "Harmonization",
+          "ActionOnFailure": "TERMINATE_CLUSTER",
+          "HadoopJarStep": {
+            "Jar": "command-runner.jar",
+            "Args.$": "States.Array('spark-submit','--packages','org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.4.2','--py-files','s3://nyc-cab-${account_id}-artifactory/libs/nyccab_libs.zip','s3://nyc-cab-${account_id}-artifactory/scripts/harmonization.py','--dataset',$.ctx.dataset,'--processing_window_id',$.ctx.processing_window_id)"
+          }
+        }
+      },
+      "Next": "EMRDecideSpec"
+    },
+
+    "EMRDecideSpec": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Or": [
+            { "Variable": "$.ctx.dataset", "StringEquals": "yellow" },
+            { "Variable": "$.ctx.dataset", "StringEquals": "green" }
+          ],
+          "Next": "EMRStepSpec"
+        }
+      ],
+      "Default": "TerminateCluster"
+    },
+
+    "EMRStepSpec": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::elasticmapreduce:addStep.sync",
+      "ResultPath": "$.emr_spec",
+      "Parameters": {
+        "ClusterId.$": "$.cluster.ClusterId",
+        "Step": {
+          "Name": "Spec",
+          "ActionOnFailure": "TERMINATE_CLUSTER",
+          "HadoopJarStep": {
+            "Jar": "command-runner.jar",
+            "Args.$": "States.Array('spark-submit','--packages','org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.4.2','--py-files','s3://nyc-cab-${account_id}-artifactory/libs/nyccab_libs.zip','s3://nyc-cab-${account_id}-artifactory/scripts/spec.py','--processing_window_id',$.ctx.processing_window_id)"
+          }
+        }
+      },
+      "Next": "TerminateCluster"
+    },
+
+    "TerminateCluster": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::elasticmapreduce:terminateCluster",
+      "Parameters": {
+        "ClusterId.$": "$.cluster.ClusterId"
+      },
+      "Next": "Success"
+    },
+
+    "Success": {
+      "Type": "Succeed"
+    }
+  }
+}

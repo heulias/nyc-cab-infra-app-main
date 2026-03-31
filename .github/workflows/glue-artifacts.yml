@@ -1,0 +1,59 @@
+name: Upload Glue Scripts
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "src/app/glue/**"
+      - ".github/workflows/glue-artifacts.yml"
+  workflow_dispatch: {}
+
+jobs:
+  upload-glue:
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Build scripts and zip libs
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y zip
+          rm -rf build && mkdir -p build/scripts build/libs build/libs_py
+
+          # garante pacotes Python
+          touch src/app/glue/utils/__init__.py
+          touch src/app/glue/src/interface/__init__.py
+
+          # scripts vão inteiros para S3/scripts/
+          rsync -a --include '*/' --include '*.py' --exclude '*' src/app/glue/src/ build/scripts/
+
+          # coloca utils/ e interface/ na RAIZ do ZIP
+          cp -r src/app/glue/utils         build/libs_py/utils
+          cp -r src/app/glue/src/interface build/libs_py/interface
+
+          # >>> diferença crucial: zipar 'utils interface' (e não '.')
+          pushd build/libs_py >/dev/null
+          zip -r ../nyccab_libs.zip utils interface -x '**/__pycache__/*'
+          popd >/dev/null
+
+          echo "Conteúdo de build/:"
+          ls -R build
+
+      - name: Upload scripts (.py) to S3
+        run: |
+          aws s3 sync build/scripts "s3://nyc-cab-${{ secrets.AWS_ACCOUNT_ID }}-artifactory/scripts/" --exact-timestamps
+
+      - name: Upload libs zip to S3
+        run: |
+          aws s3 cp build/nyccab_libs.zip "s3://nyc-cab-${{ secrets.AWS_ACCOUNT_ID }}-artifactory/libs/nyccab_libs.zip"
