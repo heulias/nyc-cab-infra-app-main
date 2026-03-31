@@ -1,5 +1,4 @@
 name: Upload Glue Scripts
-
 on:
   push:
     branches: [ "main" ]
