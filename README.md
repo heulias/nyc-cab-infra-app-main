@@ -1,4 +1,4 @@
-# NYC Cab – Data Engineering (AWS ) |
+# NYC Cab – Data Engineering (AWS ) | 
 
 ![Arquitetura – NYC Cab Data Pipeline](./ny_taxy_data_engineering_project_staff_level_v1-batch-aws.jpg)
 
